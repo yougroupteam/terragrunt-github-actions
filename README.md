@@ -6,6 +6,26 @@ The output of the actions can be viewed from the Actions tab in the main reposit
 
 Terragrunt GitHub Actions are a single GitHub Action that executes different Terragrunt subcommands depending on the content of the GitHub Actions YAML file.
 
+## Pinned Terraform and providers (Dec 2026)
+
+HashiCorp's release signing keys were reported stolen on 5 Dec 2026, so a valid signature no longer proves a
+provider or Terraform release is genuine. This action now only runs versions we have approved:
+
+- **Terraform CLI:** `latest` maps to the `DEFAULT` in `src/pins/terraform_sha256.txt`. Only versions listed there
+  can be installed, and each download is checked against the SHA256 in that file.
+- **Providers:** Terraform runs behind `src/pins/terraform`. After `init`, any `hashicorp/*` provider not listed in
+  `src/pins/approved_providers.txt` is re-pinned to the approved version with the same major (via a generated
+  `zz_hashicorp_pins_override.tf` and `init -upgrade`). If there is no approved version in that major, `init` fails.
+  Every other command refuses to run if the lock file holds an unapproved version.
+- **Workflows that run `terragrunt` in plain `run:` steps:** any step of this action puts the pinned `terraform`
+  first on the job's `PATH` (and sets `TERRAGRUNT_TFPATH` / `TG_TF_PATH`), so later steps in the same job use it too.
+  The files are copied to `.tfpin/` in the workspace.
+
+Because every workflow uses `@master`, this also applies to re-runs of old workflow runs.
+
+**To approve a new version:** check the GitHub release, tag and changelog are genuine (and HashiCorp's advisory),
+then add one line to `approved_providers.txt` (or a version + SHA256 to `terraform_sha256.txt`) in a reviewed PR.
+
 ## Success Criteria
 
 An exit code of `0` is considered a successful execution.

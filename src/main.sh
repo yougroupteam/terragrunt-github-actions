@@ -85,34 +85,50 @@ EOF
   fi
 }
 
-function installTerraform {
-  if [[ "${tfVersion}" == "latest" ]]; then
-    echo "Checking the latest version of Terraform"
-    tfVersion=$(curl -sL https://releases.hashicorp.com/terraform/index.json | jq -r '.versions[].version' | grep -v '[-].*' | sort -rV | head -n 1)
+# Pinned Terraform (see src/pins/): only versions listed in terraform_sha256.txt, checksum-verified,
+# installed behind a wrapper that only lets approved hashicorp/* provider versions run.
+pinDir="/usr/local/tfpin"
 
-    if [[ -z "${tfVersion}" ]]; then
-      echo "Failed to fetch the latest version"
-      exit 1
-    fi
+function installTerraform {
+  local pins="$(dirname ${0})/pins"
+  if [[ "${tfVersion}" == "latest" ]]; then
+    tfVersion=$(awk '$1=="DEFAULT"{print $2}' ${pins}/terraform_sha256.txt)
+    echo "tf-pin: 'latest' is pinned to Terraform v${tfVersion}"
+  fi
+  local sha=$(awk -v v="${tfVersion}" '$1==v{print $2}' ${pins}/terraform_sha256.txt)
+  if [[ -z "${sha}" ]]; then
+    echo "tf-pin: ERROR: Terraform v${tfVersion} is not allowed. Allowed: $(awk '!/^#/ && $1!="DEFAULT"{print $1}' ${pins}/terraform_sha256.txt | tr '\n' ' ')"
+    exit 1
   fi
 
   url="https://releases.hashicorp.com/terraform/${tfVersion}/terraform_${tfVersion}_linux_amd64.zip"
-
   echo "Downloading Terraform v${tfVersion}"
-  curl -s -S -L -o /tmp/terraform_${tfVersion} ${url}
-  if [ "${?}" -ne 0 ]; then
-    echo "Failed to download Terraform v${tfVersion}"
-    exit 1
-  fi
-  echo "Successfully downloaded Terraform v${tfVersion}"
+  curl -s -S -L -o /tmp/terraform_${tfVersion}.zip ${url} || { echo "Failed to download Terraform v${tfVersion}"; exit 1; }
+  echo "${sha}  /tmp/terraform_${tfVersion}.zip" | sha256sum -c - || { echo "tf-pin: ERROR: checksum mismatch for Terraform v${tfVersion}"; exit 1; }
 
-  echo "Unzipping Terraform v${tfVersion}"
-  unzip -d /usr/local/bin /tmp/terraform_${tfVersion} &> /dev/null
-  if [ "${?}" -ne 0 ]; then
-    echo "Failed to unzip Terraform v${tfVersion}"
-    exit 1
-  fi
-  echo "Successfully unzipped Terraform v${tfVersion}"
+  mkdir -p ${pinDir} /tmp/tfunzip
+  unzip -o -d /tmp/tfunzip /tmp/terraform_${tfVersion}.zip &> /dev/null || { echo "Failed to unzip Terraform v${tfVersion}"; exit 1; }
+  mv /tmp/tfunzip/terraform ${pinDir}/terraform-real
+  cp ${pins}/terraform ${pins}/approved_providers.txt ${pinDir}/
+  chmod 755 ${pinDir}/terraform ${pinDir}/terraform-real
+  export PATH="${pinDir}:${PATH}"
+  export TERRAGRUNT_TFPATH="${pinDir}/terraform" TG_TF_PATH="${pinDir}/terraform"
+  echo "Installed pinned Terraform v${tfVersion} with provider pinning"
+}
+
+# Workflows that run `terragrunt init/plan/apply` as plain `run:` steps after calling this action
+# get the same pinned Terraform: copy it into the workspace and put it first on the job's PATH.
+function exportPinsToJob {
+  [[ -n "${GITHUB_PATH}" && -n "${GITHUB_ENV}" ]] || return 0
+  local repoName="${GITHUB_REPOSITORY##*/}"
+  local hostWs="${RUNNER_WORKSPACE:-/home/runner/work/${repoName}}/${repoName}"
+  mkdir -p ${GITHUB_WORKSPACE}/.tfpin
+  cp ${pinDir}/terraform ${pinDir}/terraform-real ${pinDir}/approved_providers.txt ${GITHUB_WORKSPACE}/.tfpin/
+  chmod 755 ${GITHUB_WORKSPACE}/.tfpin/terraform ${GITHUB_WORKSPACE}/.tfpin/terraform-real
+  echo "${hostWs}/.tfpin" >> "${GITHUB_PATH}"
+  echo "TERRAGRUNT_TFPATH=${hostWs}/.tfpin/terraform" >> "${GITHUB_ENV}"
+  echo "TG_TF_PATH=${hostWs}/.tfpin/terraform" >> "${GITHUB_ENV}"
+  echo "tf-pin: later steps in this job use ${hostWs}/.tfpin/terraform"
 }
 
 function installTerragrunt {
@@ -163,6 +179,7 @@ function main {
   parseInputs
   configureCLICredentials
   installTerraform
+  exportPinsToJob
   cd ${GITHUB_WORKSPACE}/${tfWorkingDir}
 
   case "${tfSubcommand}" in
