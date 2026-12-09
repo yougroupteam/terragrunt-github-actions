@@ -1,0 +1,7 @@
+# Allowed Terraform CLI versions and the SHA256 of terraform_<version>_linux_amd64.zip.
+# "latest" in a workflow maps to DEFAULT. Any version not listed here is refused.
+# Checksums match HashiCorp's SHA256SUMS files, all last modified before 2026-12-05.
+DEFAULT 1.17.3
+1.17.3 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+1.14.8 56a5d12f47cbc1c6bedb8f5426ae7d5df984d1929572c24b56f4c82e9f9bf709
+1.5.3 5ce4e0fc73d42b79f26ebb8c8d192bdbcff75bdc44e3d66895a48945b6ff5d48
